@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  knowledge-graph:
+    # Windows, like the plugin: the kg tools build paths with backslashes.
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate the knowledge graph
+        run: |
+          $out = pwsh -NoProfile -File kg/_tools/validate.ps1
+          $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The validator's exit code ignores page issues: fail on them here.
+          if ($out -notcontains 'page issues: 0') { throw 'The validator reported page issues.' }
+
+      - name: Run the validator's self-test
+        run: pwsh -NoProfile -File kg/_tools/tests/run-tests.ps1
+
+      - name: Generated files match their sources
+        shell: bash
+        run: |
+          pwsh -NoProfile -File kg/_tools/validate.ps1 -WriteCatalog > /dev/null
+          python kg/_tools/build_formulation.py
+          # The generators stamp today's date: put the committed date back so only real changes show.
+          for f in kg/_catalog.yaml kg/_graph.json kg/formulation/index.html; do
+            was=$(git show "HEAD:$f" | grep -o -E 'generated"?: ?"?[0-9-]{10}' | sed -n 1p)
+            sed -i -E "0,/generated\"?: ?\"?[0-9-]{10}/ s//$was/" "$f"
+          done
+          git diff --exit-code --stat
+
+  plugin:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: No personal records or home-folder paths in tracked files
+        shell: bash
+        run: |
+          if git ls-files | grep -E '(^|/)(_data\.json|formulation-latest\.json)$|(^|/)\.cbt-self-help/'; then
+            echo "::error::A personal session record is tracked."; exit 1
+          fi
+          if git grep -n -I -i -E 'C:[\\/]+Users[\\/]+[a-z0-9._-]+'; then
+            echo "::error::A tracked file names a home folder."; exit 1
+          fi
+
+      - name: Validate the plugin with Claude Code
+        # Unpinned on purpose: this fails when the current Claude Code no longer accepts the plugin.
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude plugin validate .
