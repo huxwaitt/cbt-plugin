@@ -1,0 +1,2 @@
+# The knowledge graph self-test edits fixtures by exact text, so every checkout uses LF.
+* text=auto eol=lf
