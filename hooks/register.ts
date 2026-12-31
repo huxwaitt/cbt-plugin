@@ -93,7 +93,18 @@ let protocolCache: string | null = null
 
 const today = () => new Date().toISOString().slice(0, 10)
 const norm = (p: string) => p.replace(/\//g, '\\').toLowerCase()
+// Only plain paths are compared. Refused: `..`, a name ending in a dot or a
+// space (Windows drops those, so `.. ` can act as `..`), and a colon after the
+// drive letter (an alternate data stream).
+const isPlainPath = (p: string) =>
+  !p.replace(/^[a-z]:/i, '').includes(':') && !p.split(/[\\/]/).some(part => /[. ]$/.test(part))
+// A Glob pattern can hold a path of its own, which would override `path`.
+const staysInFolder = (pattern: unknown) =>
+  pattern === undefined ||
+  (typeof pattern === 'string' && !/^\s*[\\/~]|:|\.\./.test(pattern) && !/[{,]\s*[\\/~]/.test(pattern))
 const isInside = (p: string, root: string) => {
+  // An empty root means session.start has not set the folders yet.
+  if (!root || !isPlainPath(p)) return false
   const a = norm(p)
   const b = norm(root)
   return a === b || a.startsWith(b.endsWith('\\') ? b : `${b}\\`)
@@ -895,6 +906,8 @@ export const register: Register = on => {
     const target: string | undefined =
       tool === 'Read' ? args.file_path : tool === 'Grep' || tool === 'Glob' ? args.path : undefined
     if (tool === 'ToolSearch') return next(e)
+    if (!staysInFolder(tool === 'Glob' ? args.pattern : tool === 'Grep' ? args.glob : undefined))
+      return { deny: `During a CBT self-help session, use a file pattern relative to a path inside ${KG}.` }
     if ((tool === 'Read' || tool === 'Grep' || tool === 'Glob') && target && allowedRoots.some(r => isInside(target, r)))
       return next(e)
     if ((tool === 'Grep' || tool === 'Glob') && !target)
